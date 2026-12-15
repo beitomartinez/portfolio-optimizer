@@ -1,115 +1,116 @@
 # Portfolio Optimizer
 
-A REST API for portfolio optimization using historical daily asset returns and
-Modern Portfolio Theory.
+A REST API that estimates portfolio allocations from historical daily asset returns using Markowitz mean-variance optimization.
 
-## Requirements
+## Technology and architecture
 
-- Conda
-- Python 3.12
+- Python 3.12, FastAPI, and Uvicorn provide the HTTP API and interactive OpenAPI documentation.
+- Pandas, NumPy, and SciPy implement data handling and portfolio analytics.
+- Pydantic and a dedicated CSV service validate request data.
+- The `src/portfolio_optimizer` package separates API routes, schemas, services, and application setup. Financial calculations and CSV parsing remain independent of FastAPI.
+- Pytest and Ruff provide automated tests, linting, and formatting checks. Docker packages the application; GitHub Actions runs quality checks and validates multi-architecture image builds.
 
-## Local development
+## Mathematical model
 
-Create and activate a Conda environment, then install the project and its
-development tools in editable mode:
+Markowitz mean-variance optimization provides a transparent way to balance expected return against portfolio risk using historical returns and explicit allocation constraints. It fits this service's inputs and constraints while keeping the model understandable and independently testable. Its estimates are historical and should not be interpreted as forecasts or investment advice.
+
+For each asset, expected annual return is the arithmetic average daily return multiplied by 252 trading days. Annualized covariance is the sample covariance matrix of daily returns (`ddof=1`) multiplied by 252. For portfolio weights `w`, expected annual return is `w.T @ expected_returns`, and annualized volatility is `sqrt(w.T @ annualized_covariance @ w)`.
+
+The optimizer uses SciPy SLSQP in two stages: it first finds a minimum-volatility allocation under the allocation constraints, then maximizes expected return subject to the requested risk limit. Portfolios must be fully invested, long-only, and each asset's weight must not exceed `max_weight`. The optimizer independently validates its output and distinguishes infeasible constraints from numerical solver failures.
+
+Numerical tolerances are explicit: allocation sum and bounds may differ by at most `1e-8`; annualized volatility may exceed `risk_level` by at most `1e-8`; SLSQP uses `ftol=1e-12` and up to 1,000 iterations. A negative portfolio variance caused by roundoff is treated as zero only when it is no less than `-1e-12` in annualized variance units.
+
+The model assumes historical returns are representative of future returns, uses arithmetic means and sample covariance, and assumes 252 trading days per year. Estimates can be unstable, especially for short histories. It excludes short selling, a risk-free asset, transaction costs, rebalancing, and forward-looking estimates.
+
+## Local setup with Conda
+
+Create and activate a Python 3.12 environment, then install the pinned development dependencies. `requirements-dev.lock` includes the runtime lock as well as test and lint tools.
 
 ```bash
 conda create --name portfolio-optimizer python=3.12
 conda activate portfolio-optimizer
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+python -m pip install -r requirements-dev.lock
 ```
 
-Start the development server from the repository root:
+Run the API from the repository root:
 
 ```bash
-python -m uvicorn portfolio_optimizer.main:app --reload
+python -m uvicorn portfolio_optimizer.main:app --app-dir src --reload
 ```
 
-The health endpoint is available at <http://127.0.0.1:8000/health>. Interactive
-Swagger documentation is at <http://127.0.0.1:8000/docs>, and the OpenAPI schema
-is at <http://127.0.0.1:8000/openapi.json>.
+The `--app-dir src` option makes the src-based package importable when starting the app from the repository root. The server listens on `127.0.0.1:8000`. Health is available at <http://127.0.0.1:8000/health>, Swagger UI at <http://127.0.0.1:8000/docs>, and the OpenAPI schema at <http://127.0.0.1:8000/openapi.json>.
 
-## Portfolio optimization endpoint
+## API and input validation
 
-`POST /optimize-portfolio` accepts `multipart/form-data` with a CSV file,
-`risk_level` (maximum annualized volatility as a decimal), and `max_weight`
-(maximum allocation per asset as a decimal). CSV columns use non-empty, unique
-ticker headers; an optional `date` or `datetime` column is ignored. One initial
-row with every
-asset return blank is allowed and excluded from calculations. All other asset
-returns must be finite numbers.
+`POST /optimize-portfolio` accepts `multipart/form-data` with:
 
-Example from the repository root, with the API running locally:
+| Parameter | Description |
+| --- | --- |
+| `file` | CSV of historical daily arithmetic asset returns. Each asset is a column. A single optional `date` or `datetime` column is ignored. |
+| `risk_level` | Maximum annualized portfolio volatility, as a finite non-negative decimal. |
+| `max_weight` | Maximum per-asset allocation, greater than zero and no greater than one. |
 
-```bash
-cat > returns.csv <<'EOF'
-date,AAA,BBB
-2026-01-01,0.0001,0.0002
-2026-01-02,0.0002,0.0001
-2026-01-03,0.0001,0.0003
-2026-01-04,0.0003,0.0002
-EOF
+CSV headers must be non-empty, unique asset tickers. Values must be finite numbers. One leading observation with all asset returns blank is allowed and excluded; all other missing asset values are rejected. The parser enforces asset and observation limits, and the API enforces the upload size limit. Uploaded data is processed in memory for the request, is not logged, and is not permanently stored.
 
-curl -X POST http://127.0.0.1:8000/optimize-portfolio \
-  -F 'file=@returns.csv;type=text/csv' \
-  -F 'risk_level=0.01' \
-  -F 'max_weight=0.6'
+A successful response includes every input ticker, including assets assigned zero weight:
+
+```json
+{
+  "optimal_portfolio": {
+    "AAA": 0.6,
+    "BBB": 0.4
+  }
+}
 ```
 
-Successful responses contain every ticker, including assets assigned zero
-weight, in the `optimal_portfolio` object. Invalid parameters, malformed data,
-and infeasible constraints return HTTP 422; oversized files return HTTP 413;
-solver failures return a generic HTTP 500 response. Uploaded data is processed
-per request and is not logged or permanently stored.
+Invalid files or parameters and mathematically infeasible portfolios return HTTP 422. Oversized uploads return HTTP 413. Numerical solver failures return a generic HTTP 500 response without exposing solver details. OpenAPI describes the endpoint and its responses in `/docs`.
 
-Resource limits are configurable before startup with positive integer
-environment variables:
+Resource limits can be configured before startup using positive integer environment variables:
 
 - `PORTFOLIO_OPTIMIZER_MAX_UPLOAD_BYTES` (default: 10 MiB)
 - `PORTFOLIO_OPTIMIZER_MAX_ASSETS` (default: 100)
 - `PORTFOLIO_OPTIMIZER_MAX_OBSERVATIONS` (default: 10,000)
 
-OpenAPI and the interactive request form are available at `/docs`.
+The API listener port is configured with `PORT` (default: `8000`).
 
-## Financial model
+## Docker
 
-The portfolio service accepts already parsed daily asset returns with rows as
-observations and columns as assets (a one-dimensional series represents one
-asset). It estimates annualized expected returns as the arithmetic mean daily
-return multiplied by 252, and annualized covariance as the sample covariance of
-daily returns (`ddof=1`) multiplied by 252. For weights `w`, expected portfolio
-return is `w.T @ expected_returns`, and annualized volatility is
-`sqrt(w.T @ annualized_covariance @ w)`.
+The image uses Python 3.12 slim, installs exact versions from `requirements.lock`, and runs as an unprivileged user. The same Dockerfile supports Linux AMD64 and ARM64.
 
-The optimizer requires weights to sum to 1, be long-only, and not exceed
-`max_weight`, which is a decimal allocation fraction. `risk_level` is a maximum
-annualized volatility in decimal units. The optimizer first finds the
-minimum-volatility portfolio under the allocation constraints, then maximizes
-expected annualized return subject to `risk_level`. Both stages use SciPy
-SLSQP. Mathematical infeasibility is reported separately from solver failures,
-and returned weights and risk are checked independently of the solver's
-success flag. Returned weights follow the input asset column order.
-
-Numerical tolerances are explicit: weights may differ from their sum and
-allocation bounds by at most `1e-8`; annualized volatility may exceed the risk
-limit by at most `1e-8`; SLSQP uses `ftol=1e-12` and a 1,000-iteration limit.
-The risk tolerance is in annualized decimal-volatility units. Portfolio
-variance values below zero only by floating-point roundoff (at most `1e-12` in
-annualized variance units) are treated as zero.
-
-This historical mean-variance model assumes the observed return distribution
-is representative of future returns. Arithmetic mean and sample covariance
-estimates can be unstable, especially with short histories. The model does not
-include a risk-free asset, short selling, transaction costs, rebalancing, or
-forward-looking estimates.
-
-## Checks
-
-Run the automated tests and Ruff checks with:
+Build and run it from the repository root:
 
 ```bash
-pytest
+docker build -t portfolio-optimizer .
+docker run --rm -p 8000:8000 -e PORT=8000 portfolio-optimizer
+```
+
+To use a different host and container port, for example 8080:
+
+```bash
+docker run --rm -p 8080:8080 -e PORT=8080 portfolio-optimizer
+```
+
+The image has a health check that requests `/health` on the configured port. No Conda installation or host Python environment is needed to run the container.
+
+## Synthetic example request
+
+The repository includes [`examples/returns.csv`](examples/returns.csv), a small synthetic dataset intended for local development. With the API running on port 8000, send it with:
+
+```bash
+curl --fail-with-body -X POST http://127.0.0.1:8000/optimize-portfolio \
+  -F 'file=@examples/returns.csv;type=text/csv' \
+  -F 'risk_level=0.1' \
+  -F 'max_weight=0.6'
+```
+
+## Automated checks
+
+Install the development dependencies as shown above, then run:
+
+```bash
+python -m pytest
 ruff check .
 ruff format --check .
 ```
+
+GitHub Actions runs these checks and builds the Docker image for both `linux/amd64` and `linux/arm64` on pushes and pull requests targeting `main` or `develop`. The workflow builds without publishing an image.

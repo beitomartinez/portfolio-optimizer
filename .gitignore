@@ -1,23 +1,25 @@
-# Python
+# Python bytecode and build artifacts
 __pycache__/
 *.py[cod]
 *.egg-info/
 build/
 dist/
+
+# Virtual environments and local configuration
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# Test, coverage, and lint caches
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
 
-# Environments and secrets
-.env
-.env.*
-!.env.example
-.venv/
-venv/
-env/
-
 # Editors and operating systems
+.DS_Store
 .idea/
 .vscode/
-.DS_Store
