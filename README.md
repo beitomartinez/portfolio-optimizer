@@ -30,6 +30,48 @@ The health endpoint is available at <http://127.0.0.1:8000/health>. Interactive
 Swagger documentation is at <http://127.0.0.1:8000/docs>, and the OpenAPI schema
 is at <http://127.0.0.1:8000/openapi.json>.
 
+## Portfolio optimization endpoint
+
+`POST /optimize-portfolio` accepts `multipart/form-data` with a CSV file,
+`risk_level` (maximum annualized volatility as a decimal), and `max_weight`
+(maximum allocation per asset as a decimal). CSV columns use non-empty, unique
+ticker headers; an optional `date` or `datetime` column is ignored. One initial
+row with every
+asset return blank is allowed and excluded from calculations. All other asset
+returns must be finite numbers.
+
+Example from the repository root, with the API running locally:
+
+```bash
+cat > returns.csv <<'EOF'
+date,AAA,BBB
+2026-01-01,0.0001,0.0002
+2026-01-02,0.0002,0.0001
+2026-01-03,0.0001,0.0003
+2026-01-04,0.0003,0.0002
+EOF
+
+curl -X POST http://127.0.0.1:8000/optimize-portfolio \
+  -F 'file=@returns.csv;type=text/csv' \
+  -F 'risk_level=0.01' \
+  -F 'max_weight=0.6'
+```
+
+Successful responses contain every ticker, including assets assigned zero
+weight, in the `optimal_portfolio` object. Invalid parameters, malformed data,
+and infeasible constraints return HTTP 422; oversized files return HTTP 413;
+solver failures return a generic HTTP 500 response. Uploaded data is processed
+per request and is not logged or permanently stored.
+
+Resource limits are configurable before startup with positive integer
+environment variables:
+
+- `PORTFOLIO_OPTIMIZER_MAX_UPLOAD_BYTES` (default: 10 MiB)
+- `PORTFOLIO_OPTIMIZER_MAX_ASSETS` (default: 100)
+- `PORTFOLIO_OPTIMIZER_MAX_OBSERVATIONS` (default: 10,000)
+
+OpenAPI and the interactive request form are available at `/docs`.
+
 ## Financial model
 
 The portfolio service accepts already parsed daily asset returns with rows as
