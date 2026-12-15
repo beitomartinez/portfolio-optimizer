@@ -4,6 +4,7 @@ import csv
 import io
 import math
 from dataclasses import dataclass
+from datetime import date
 
 import numpy as np
 from numpy.typing import NDArray
@@ -29,9 +30,10 @@ def parse_daily_returns_csv(
 ) -> ParsedAssetReturns:
     """Parse a CSV of daily asset returns and validate its content.
 
-    A single optional ``date`` or ``datetime`` column is ignored. One leading
-    observation with all asset values empty is discarded; all other missing,
-    non-numeric, or non-finite asset values are rejected.
+    A single optional ``date`` or ``datetime`` column is ignored. An unnamed
+    first column is accepted as a date index only when all its values are ISO
+    dates. One leading observation with all asset values empty is discarded;
+    all other missing, non-numeric, or non-finite asset values are rejected.
     """
     if max_assets < 1 or max_observations < 2:
         raise ValueError(
@@ -54,21 +56,31 @@ def parse_daily_returns_csv(
         raise CSVValidationError("CSV header is malformed.") from error
 
     headers = tuple(header.strip() for header in raw_headers)
-    if not headers or any(not header for header in headers):
+    if not headers:
         raise CSVValidationError("CSV headers must be non-empty.")
-    normalized_headers = [header.casefold() for header in headers]
+
+    unnamed_indices = [index for index, header in enumerate(headers) if not header]
+    if unnamed_indices and unnamed_indices != [0]:
+        raise CSVValidationError("CSV headers must be non-empty.")
+
+    unnamed_date_index = unnamed_indices[0] if unnamed_indices else None
+    normalized_headers = [header.casefold() for header in headers if header]
     if len(set(normalized_headers)) != len(normalized_headers):
         raise CSVValidationError("CSV headers and asset tickers must be unique.")
 
-    date_indices = [
+    named_date_indices = [
         index
         for index, header in enumerate(normalized_headers)
         if header in {"date", "datetime"}
     ]
-    if len(date_indices) > 1:
+    if len(named_date_indices) + int(unnamed_date_index is not None) > 1:
         raise CSVValidationError("CSV may contain at most one date column.")
 
-    date_index = date_indices[0] if date_indices else None
+    date_index = (
+        unnamed_date_index
+        if unnamed_date_index is not None
+        else (named_date_indices[0] if named_date_indices else None)
+    )
     asset_indices = tuple(index for index in range(len(headers)) if index != date_index)
     tickers = tuple(headers[index] for index in asset_indices)
     if not tickers:
@@ -87,6 +99,13 @@ def parse_daily_returns_csv(
                 raise CSVValidationError(
                     f"CSV row {row_number} has an unexpected number of columns."
                 )
+            if unnamed_date_index is not None:
+                try:
+                    date.fromisoformat(row[unnamed_date_index].strip())
+                except ValueError as error:
+                    raise CSVValidationError(
+                        "Unnamed first column must contain valid ISO dates."
+                    ) from error
 
             observation: list[float] = []
             for ticker, column_index in zip(tickers, asset_indices, strict=True):

@@ -31,6 +31,17 @@ def test_parser_accepts_csv_without_date_column() -> None:
     assert result.daily_returns.shape == (2, 2)
 
 
+def test_parser_accepts_unnamed_first_column_as_date_index() -> None:
+    result = parse_daily_returns_csv(
+        b",AAA,BBB\n2026-01-01,0.01,0.02\n2026-01-02,0.03,0.04\n",
+        max_assets=2,
+        max_observations=2,
+    )
+
+    assert result.tickers == ("AAA", "BBB")
+    np.testing.assert_allclose(result.daily_returns, [[0.01, 0.02], [0.03, 0.04]])
+
+
 @pytest.mark.parametrize(
     "content",
     [
@@ -38,6 +49,8 @@ def test_parser_accepts_csv_without_date_column() -> None:
         b"AAA,BBB\n0.01,not-a-number\n0.03,0.04\n",
         b"AAA,BBB\n0.01,inf\n0.03,0.04\n",
         b"AAA,BBB\n0.01,0.02\n,0.04\n",
+        b",AAA\nnot-a-date,0.01\n2026-01-02,0.02\n",
+        b"AAA,,BBB\n0.01,0.02,0.03\n0.04,0.05,0.06\n",
         b'AAA,BBB\n0.01,"0.02\n',
     ],
 )

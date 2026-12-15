@@ -32,7 +32,8 @@ router = APIRouter()
         "Upload historical daily asset returns as CSV and maximize annualized "
         "expected portfolio return subject to allocation and volatility limits. "
         "CSV headers must contain unique, non-empty asset tickers and may "
-        "include one `date` or `datetime` column."
+        "include one `date` or `datetime` column, or an unnamed first column "
+        "containing ISO dates as the date index."
     ),
     responses={
         413: {

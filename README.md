@@ -46,11 +46,11 @@ The `--app-dir src` option makes the src-based package importable when starting 
 
 | Parameter | Description |
 | --- | --- |
-| `file` | CSV of historical daily arithmetic asset returns. Each asset is a column. A single optional `date` or `datetime` column is ignored. |
+| `file` | CSV of historical daily arithmetic asset returns. Each asset is a column. One optional `date` or `datetime` column is ignored; an unnamed first column is also accepted as a date index when it contains ISO dates. |
 | `risk_level` | Maximum annualized portfolio volatility, as a finite non-negative decimal. |
 | `max_weight` | Maximum per-asset allocation, greater than zero and no greater than one. |
 
-CSV headers must be non-empty, unique asset tickers. Values must be finite numbers. One leading observation with all asset returns blank is allowed and excluded; all other missing asset values are rejected. The parser enforces asset and observation limits, and the API enforces the upload size limit. Uploaded data is processed in memory for the request, is not logged, and is not permanently stored.
+CSV asset headers must be non-empty and unique. An unnamed column is allowed only in the first position as an ISO date index; unnamed asset columns are rejected. Values must be finite numbers. One leading observation with all asset returns blank is allowed and excluded; all other missing asset values are rejected. The parser enforces asset and observation limits, and the API enforces the upload size limit. Uploaded data is processed in memory for the request, is not logged, and is not permanently stored.
 
 A successful response includes every input ticker, including assets assigned zero weight:
 
